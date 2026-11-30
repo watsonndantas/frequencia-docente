@@ -35,6 +35,12 @@
     async carregar() {
       if (this.pronto) return;
       if (!window.faceapi) await carregarScript(cfg.FACE_API_URL);
+      // Escolhe o motor de cálculo: placa de vídeo (webgl) e, se não houver, processador (cpu).
+      const tf = window.faceapi.tf;
+      let ok = false;
+      try { ok = await tf.setBackend("webgl"); } catch { ok = false; }
+      if (!ok) { try { await tf.setBackend("cpu"); } catch {} }
+      await tf.ready();
       const n = window.faceapi.nets;
       await Promise.all([
         n.tinyFaceDetector.loadFromUri(cfg.FACE_MODELOS_URL),
