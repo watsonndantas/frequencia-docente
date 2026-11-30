@@ -6,8 +6,8 @@
 // =====================================================================
 window.APP_CONFIG = {
   // Supabase > Project Settings > API (ou Data API)
-  SUPABASE_URL: "",
-  SUPABASE_ANON_KEY: "",
+  SUPABASE_URL: "https://kbvopfgcgcqmccgpuwqj.supabase.co",
+  SUPABASE_ANON_KEY: "sb_publishable_zV_AA9BpK8E0e_xE-AWHdg_xEHzNcq3", // chave pública (publishable): pode ficar no código
 
   // A matrícula vira login: 1001 -> 1001@frequencia.local
   // Use o mesmo domínio no script de importação dos professores.
