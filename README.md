@@ -1,5 +1,8 @@
 # Frequência Docente (beta)
 
+> **Já está no ar:** https://watsonndantas.github.io/frequencia-docente/
+> Banco: projeto Supabase **frequencia-docente** (região São Paulo), já com o `schema.sql` aplicado, cadastro público desligado e confirmação de e-mail desligada.
+
 App web instalável no celular (PWA) para o professor registrar **entrada e saída** com **reconhecimento facial com prova de vida** e **localização**. A coordenação e a reitoria acompanham tudo num **painel em tempo real**.
 
 - **Professor:** faz login com matrícula e senha, aceita o termo (LGPD), cadastra o rosto uma única vez e depois registra com um toque.
@@ -10,7 +13,7 @@ App web instalável no celular (PWA) para o professor registrar **entrada e saí
 
 ## 1. Testar agora no computador (modo demonstração, 2 min)
 
-Com `SUPABASE_URL` vazio em `js/config.js`, o app roda sem servidor e salva tudo no navegador.
+Com `SUPABASE_URL` vazio em `js/config.js`, o app roda sem servidor e salva tudo no navegador. (A versão publicada já aponta para o Supabase; para ensaiar offline, apague a URL e a chave numa cópia local.)
 
 ```bash
 cd frequencia-docente
@@ -64,18 +67,13 @@ Ordem para testar:
 
 ---
 
-## 3. Publicar com HTTPS na Vercel (5 min)
+## 3. Publicar com HTTPS (GitHub Pages)
 
-**Opção A, pelo GitHub:** suba a pasta para um repositório e, na Vercel, use **Add New > Project > Import**, com Framework **Other** e sem build. Clique em **Deploy**.
+O site é publicado pelo **GitHub Pages**: Settings > Pages > Deploy from a branch > `main` / `(root)`. Toda alteração enviada para o branch `main` vai ao ar em 1 ou 2 minutos.
 
-**Opção B, pelo terminal:**
-```bash
-npx vercel --prod
-```
+Nos celulares, abra o link pelo **Chrome** (Android) ou **Safari** (iPhone) e use **Adicionar à tela inicial**. Assim o app abre como um aplicativo.
 
-Você recebe um link `https://...vercel.app`. Nos celulares, abra pelo **Chrome** (Android) ou **Safari** (iPhone) e use **Adicionar à tela inicial**. Assim o app abre como um aplicativo.
-
----
+Para usar a Vercel em vez do Pages: Add New > Project > Import do repositório, Framework **Other**, sem build.
 
 ## 4. Primeira configuração no campus
 
