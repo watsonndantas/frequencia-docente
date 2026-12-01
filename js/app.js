@@ -1,24 +1,27 @@
 // =====================================================================
-// Frequência Docente — telas (versão simplificada, com Bootstrap 5)
+// Frequência Docente — telas
+//  Professor:   registra entrada e saída (localização + rosto)
+//  Coordenador: registra a própria presença + relatório + ajustes
+//  Reitora:     somente relatório
 // =====================================================================
 (function () {
   "use strict";
   const cfg = window.APP_CONFIG;
   const SUPA_JS = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/dist/umd/supabase.js";
+  const JSPDF_JS = "https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js";
+  const AUTOTABLE_JS = "https://cdn.jsdelivr.net/npm/jspdf-autotable@5.0.8/dist/jspdf.plugin.autotable.min.js";
   const LOGO = "icons/logo.png";
+  const ROXO = [127, 32, 102], LARANJA = [255, 70, 36];
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const app = $("#app");
 
-  const S = { api: null, perfil: null, conf: null, offset: 0, vista: "presenca", aba: "hoje", dia: null, mes: null,
-    timer: null, desassinar: null, cancelar: false };
+  const S = { api: null, perfil: null, conf: null, offset: 0, vista: "presenca",
+    rel: { modo: "dia", dia: null, ini: null, fim: null }, timer: null, desassinar: null, cancelar: false };
 
-  // ------------------------------------------------------------ textos simples
-  const SITUACAO = { valido: ["Confirmada", "success"], pendente: ["Aguardando aprovação", "warning"],
-    aprovado: ["Aprovada", "success"], recusado: ["Recusada", "danger"] };
   const TIPO = { entrada: "Entrada", saida: "Saída" };
-  const selo = (st) => `<span class="badge rounded-pill text-bg-${SITUACAO[st][1]}">${SITUACAO[st][0]}</span>`;
+  const CONFIRMADO = ["valido", "aprovado"];
 
   // ------------------------------------------------------------ tempo
   const agoraServ = () => new Date(Date.now() + S.offset);
@@ -31,8 +34,10 @@
   const hoje = () => diaDe(agoraServ());
   const fDia = (dia) => dia.split("-").reverse().join("/");
   const dataDoDia = (dia) => new Date(dia + "T12:00:00Z");
-  const MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
-  const ehAdmin = () => S.perfil && ["coordenador", "reitora"].includes(S.perfil.papel);
+
+  const papel = () => S.perfil && S.perfil.papel;
+  const ehReitora = () => papel() === "reitora";
+  const ehCoord = () => papel() === "coordenador";
 
   // ------------------------------------------------------------ avisos e janelas
   function toast(msg, cor = "dark") {
@@ -63,13 +68,19 @@
   }
 
   function comoFunciona() {
-    const passos = ehAdmin() && S.vista === "painel"
-      ? [["bi-people", "Na aba <b>Hoje</b> você vê quem já chegou e quem ainda não registrou."],
-         ["bi-hand-thumbs-up", "Quando um professor não consegue registrar, o pedido aparece em <b>Para aprovar</b>. Você aprova ou recusa."],
-         ["bi-printer", "No fim do mês, a aba <b>Relatório</b> baixa a planilha ou imprime a folha."]]
-      : [["bi-geo-alt", "Ao chegar na faculdade, toque em <b>Registrar entrada</b>."],
-         ["bi-camera", "Permita a localização e a câmera. Olhe para a câmera e vire o rosto quando o app pedir."],
-         ["bi-box-arrow-right", "Ao sair, faça o mesmo em <b>Registrar saída</b>. Se der errado, escreva o motivo: a coordenação aprova."]];
+    let passos;
+    if (S.vista === "relatorio") passos = [
+      ["bi-calendar", "Escolha <b>um dia</b> ou um <b>período</b>."],
+      ["bi-table", "A lista mostra a hora de entrada e de saída de cada professor."],
+      ["bi-file-earmark-pdf", "Toque em <b>Baixar PDF</b> para salvar ou imprimir o relatório."]];
+    else if (S.vista === "ajustes") passos = [
+      ["bi-geo-alt", "O registro só vale perto do <b>local da faculdade</b>."],
+      ["bi-crosshair", "Para mudar o local, vá até a faculdade e toque em <b>Usar minha localização atual</b> e depois em <b>Salvar</b>."],
+      ["bi-person-bounding-box", "Se um professor não for mais reconhecido, use <b>Refazer rosto</b>."]];
+    else passos = [
+      ["bi-box-arrow-in-right", "Ao chegar na faculdade, toque em <b>Registrar entrada</b>."],
+      ["bi-camera", "Permita a localização e a câmera. Olhe para a câmera e vire o rosto quando o app pedir."],
+      ["bi-box-arrow-right", "Ao sair, toque em <b>Registrar saída</b> e faça o mesmo."]];
     janela(`<h5 class="mb-3">Como funciona</h5><ol class="list-unstyled mb-0 d-grid gap-3">${passos.map(([ic, t], i) =>
       `<li class="d-flex gap-3"><span class="badge rounded-circle text-bg-primary fs-6" style="width:2rem;height:2rem;display:grid;place-items:center">${i + 1}</span><span><i class="bi ${ic} me-1"></i>${t}</span></li>`).join("")}</ol>`,
       `<button class="btn btn-primary" data-r="ok">Entendi</button>`);
@@ -77,8 +88,9 @@
 
   function carregarScript(src) {
     return new Promise((ok, falha) => {
+      if ($$(`script[src="${src}"]`).length && src !== SUPA_JS) return ok();
       const s = document.createElement("script");
-      s.src = src; s.onload = ok; s.onerror = () => falha(new Error("Falha ao carregar " + src));
+      s.src = src; s.onload = ok; s.onerror = () => falha(new Error("Não foi possível carregar um componente. Verifique a internet."));
       document.head.appendChild(s);
     });
   }
@@ -87,18 +99,18 @@
     return S.api && S.api.modo === "demo" ? `<div class="alert alert-warning rounded-0 py-1 mb-0 text-center small">Modo demonstração: os dados ficam só neste aparelho</div>` : "";
   }
 
+  // Menu: coordenador tem 3 telas; reitora só relatório; professor só presença
   function topo() {
-    const admin = ehAdmin();
+    const itens = ehCoord() ? [["presenca", "bi-person-check", "Presença"], ["relatorio", "bi-file-earmark-text", "Relatório"], ["ajustes", "bi-gear", "Ajustes"]] : [];
     return `${faixaDemo()}<nav class="navbar bg-white border-bottom sticky-top barra-marca">
       <div class="container-fluid gap-2">
-        <span class="navbar-brand d-flex align-items-center gap-2 me-auto"><img src="${LOGO}" alt="" class="app-logo">
-          <span class="fw-semibold d-none d-sm-inline border-start ps-2" style="color:var(--marca)">${esc(cfg.NOME_APP)}</span></span>
-        ${admin ? `<div class="btn-group" role="group">
-          <button class="btn btn-sm ${S.vista === "painel" ? "btn-primary" : "btn-outline-primary"}" data-vista="painel"><i class="bi bi-grid"></i><span class="d-none d-sm-inline"> Painel</span></button>
-          <button class="btn btn-sm ${S.vista === "presenca" ? "btn-primary" : "btn-outline-primary"}" data-vista="presenca"><i class="bi bi-person-check"></i><span class="d-none d-sm-inline"> Minha presença</span></button></div>` : ""}
+        <span class="navbar-brand d-flex align-items-center gap-2 me-auto"><img src="${LOGO}" alt="UNIFACID Wyden" class="app-logo">
+          <span class="fw-semibold d-none d-md-inline border-start ps-2" style="color:var(--marca)">${esc(cfg.NOME_APP)}</span></span>
         <button class="btn btn-sm btn-outline-secondary" id="ajuda" title="Como funciona"><i class="bi bi-question-lg"></i></button>
         <button class="btn btn-sm btn-outline-secondary" id="sair" title="Sair"><i class="bi bi-box-arrow-right"></i></button>
-      </div></nav>`;
+      </div></nav>
+      ${itens.length ? `<div class="bg-white border-bottom"><div class="container-lg"><ul class="nav nav-underline nav-fill">${itens.map(([k, ic, t]) =>
+        `<li class="nav-item"><button class="nav-link py-3 ${S.vista === k ? "active" : ""}" data-vista="${k}"><i class="bi ${ic} me-1"></i>${t}</button></li>`).join("")}</ul></div></div>` : ""}`;
   }
 
   function ligarTopo() {
@@ -122,7 +134,6 @@
       if (cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY && !window.supabase) await carregarScript(SUPA_JS);
       S.api = window.criarApi(cfg);
       S.perfil = await S.api.sessao();
-      if (ehAdmin()) S.vista = "painel";
     } catch (e) {
       app.innerHTML = `<div class="container estreito py-5"><div class="alert alert-danger">${esc(e.message)}</div>
         <button class="btn btn-primary w-100" onclick="location.reload()">Tentar de novo</button></div>`;
@@ -140,9 +151,12 @@
     app.innerHTML = `<div class="d-flex justify-content-center align-items-center vh-100"><div class="spinner-border text-primary"></div></div>`;
     try { S.offset = (await S.api.agora()).getTime() - Date.now(); } catch { S.offset = 0; }
     try { S.conf = await S.api.config(); } catch { S.conf = null; }
-    if (!S.dia) S.dia = hoje();
-    if (!S.mes) S.mes = hoje().slice(0, 7);
-    if (ehAdmin() && S.vista === "painel") return telaPainel();
+    if (!S.rel.dia) { S.rel.dia = hoje(); S.rel.ini = hoje().slice(0, 8) + "01"; S.rel.fim = hoje(); }
+
+    if (ehReitora()) { S.vista = "relatorio"; return telaRelatorio(); }
+    if (!ehCoord()) S.vista = "presenca";
+    if (S.vista === "relatorio") return telaRelatorio();
+    if (S.vista === "ajustes") return telaAjustes();
     if (!S.perfil.face_cadastrada_em) return telaPrimeiroAcesso();
     return telaPresenca();
   }
@@ -151,7 +165,7 @@
   function telaLogin() {
     const demo = S.api.modo === "demo";
     app.innerHTML = `${faixaDemo()}<main class="container estreito py-5">
-      <div class="text-center mb-4"><img src="${LOGO}" alt="" class="login-logo mb-3">
+      <div class="text-center mb-4"><img src="${LOGO}" alt="UNIFACID Wyden" class="login-logo mb-3">
         <h1 class="h4 fw-bold mb-0" style="color:var(--marca)">${esc(cfg.NOME_APP)}</h1><p class="text-body-secondary">Registro de presença dos professores</p></div>
       <div class="card shadow-sm border-0"><div class="card-body p-4">
         <form id="f" novalidate>
@@ -176,7 +190,7 @@
       const b = $("#entrar"); b.disabled = true; b.innerHTML = `<span class="spinner-border spinner-border-sm me-1"></span> Entrando…`;
       try {
         S.perfil = await S.api.login(mat, sen);
-        S.vista = ehAdmin() ? "painel" : "presenca"; S.aba = "hoje";
+        S.vista = ehReitora() ? "relatorio" : "presenca";
         rota();
       } catch (er) {
         $("#err").innerHTML = `<div class="alert alert-danger py-2">${esc(er.message)}</div>`;
@@ -231,11 +245,10 @@
     };
   }
 
-  // Câmera com instruções; devolve o código do rosto.
   async function capturarRosto(el, modo) {
     el.innerHTML = `<div class="instrucao mb-2" id="instr">Preparando a câmera…</div>
       <div class="camera" id="cam"><video autoplay muted playsinline></video><div class="oval"></div>
-      <div class="progress"><div class="progress-bar bg-success" id="bar" style="width:0%"></div></div></div>`;
+      <div class="progress"><div class="progress-bar" id="bar" style="width:0%"></div></div></div>`;
     const video = $("video", el);
     try {
       await window.FaceKit.carregar();
@@ -253,7 +266,6 @@
     } finally { window.FaceKit.fecharCamera(); }
   }
 
-  // GPS: acompanha alguns segundos e fica com a leitura mais precisa.
   function obterPosicao(maxMs = 9000) {
     return new Promise((ok, falha) => {
       if (!navigator.geolocation) return falha(new Error("Este celular não informa a localização."));
@@ -274,14 +286,14 @@
     });
   }
 
-  // ------------------------------------------------------------ tela do professor
+  // ------------------------------------------------------------ presença (professor e coordenador)
   async function telaPresenca() {
     let regs = [];
     try { regs = await S.api.meusRegistros(40); } catch (e) { toast(e.message, "danger"); }
+    regs = regs.filter((r) => CONFIRMADO.includes(r.status));
     const dHoje = hoje();
     const deHoje = regs.filter((r) => r.dia === dHoje).sort((a, b) => a.registrado_em.localeCompare(b.registrado_em));
-    const validos = deHoje.filter((r) => r.status !== "recusado");
-    const proximo = validos.length && validos[validos.length - 1].tipo === "entrada" ? "saida" : "entrada";
+    const proximo = deHoje.length && deHoje[deHoje.length - 1].tipo === "entrada" ? "saida" : "entrada";
     const semCampus = !S.conf || S.conf.campus_lat == null;
     const anteriores = regs.filter((r) => r.dia !== dHoje).slice(0, 10);
 
@@ -310,12 +322,12 @@
   function listaRegistros(lista, vazio, comDia) {
     if (!lista.length) return `<div class="card-body text-body-secondary">${vazio}</div>`;
     return `<ul class="list-group list-group-flush">${lista.map((r) => `<li class="list-group-item d-flex align-items-center gap-3">
-      <span class="fw-bold horas">${fHora(r.registrado_em)}</span>
+      <i class="bi ${r.tipo === "entrada" ? "bi-box-arrow-in-right text-primary" : "bi-box-arrow-right"} fs-5" ${r.tipo === "saida" ? 'style="color:var(--destaque)"' : ""}></i>
       <span class="flex-grow-1">${TIPO[r.tipo]}${comDia ? ` <small class="text-body-secondary">· ${fDia(r.dia)}</small>` : ""}</span>
-      ${selo(r.status)}</li>`).join("")}</ul>`;
+      <span class="fw-bold horas">${fHora(r.registrado_em)}</span></li>`).join("")}</ul>`;
   }
 
-  // ------------------------------------------------------------ registro (uma tela só)
+  // Registro: localização + rosto. Só vale se os dois conferirem.
   async function fluxoRegistro(tipo) {
     pararTudo();
     S.cancelar = false;
@@ -327,26 +339,28 @@
         <button class="btn btn-outline-secondary btn-sm" id="cancelar">Cancelar</button></div>
       <div id="local" class="mb-3"></div><div id="area"></div></main>`;
     document.body.appendChild(f);
-    const fechar = () => { S.cancelar = true; window.FaceKit.fecharCamera(); f.remove(); rota(); };
-    $("#cancelar", f).onclick = fechar;
+    const voltar = () => { S.cancelar = true; window.FaceKit.fecharCamera(); f.remove(); rota(); };
+    $("#cancelar", f).onclick = voltar;
     const area = $("#area", f), local = $("#local", f);
     const dados = { lat: null, lng: null, precisao: null, descritor: null };
+    const carregando = (txt) => `<div class="text-center py-5"><div class="spinner-border text-primary" style="width:3rem;height:3rem"></div><p class="mt-3 fs-5">${txt}</p></div>`;
 
-    // 1) localização
-    area.innerHTML = `<div class="text-center py-5"><div class="spinner-border text-primary" style="width:3rem;height:3rem"></div>
-      <p class="mt-3 fs-5">Verificando se você está na faculdade…</p></div>`;
+    // 1) localização — se não estiver na faculdade, nem abre a câmera
+    area.innerHTML = carregando("Verificando se você está na faculdade…");
     try {
       const c = await obterPosicao();
       if (S.cancelar) return;
       Object.assign(dados, { lat: c.latitude, lng: c.longitude, precisao: c.accuracy });
-      const dist = S.conf && S.conf.campus_lat != null ? window.Geo.haversine(S.conf.campus_lat, S.conf.campus_lng, c.latitude, c.longitude) : null;
-      const dentro = dist != null && dist <= S.conf.raio_m && c.accuracy <= S.conf.precisao_max_m;
-      local.innerHTML = dentro
-        ? `<div class="alert alert-success py-2 mb-0"><i class="bi bi-geo-alt-fill me-1"></i> Você está na faculdade</div>`
-        : `<div class="alert alert-warning py-2 mb-0"><i class="bi bi-geo-alt me-1"></i> Não confirmamos que você está na faculdade</div>`;
+      const dist = window.Geo.haversine(S.conf.campus_lat, S.conf.campus_lng, c.latitude, c.longitude);
+      if (dist > S.conf.raio_m || c.accuracy > S.conf.precisao_max_m) {
+        return falhou(c.accuracy > S.conf.precisao_max_m
+          ? "O sinal de localização está fraco. Vá para perto de uma janela ou área aberta e tente de novo."
+          : "Você não está na faculdade. O registro só pode ser feito no campus.", "bi-geo-alt");
+      }
+      local.innerHTML = `<div class="alert alert-success py-2 mb-0"><i class="bi bi-geo-alt-fill me-1"></i> Você está na faculdade</div>`;
     } catch (e) {
       if (S.cancelar) return;
-      local.innerHTML = `<div class="alert alert-warning py-2 mb-0"><i class="bi bi-geo-alt me-1"></i> ${esc(e.message)}</div>`;
+      return falhou(e.message, "bi-geo-alt");
     }
 
     // 2) rosto
@@ -355,246 +369,200 @@
       if (S.cancelar) return;
     } catch (e) {
       if (S.cancelar || e.message === "cancelado") return;
+      return falhou(e.message, "bi-person-x");
     }
 
-    // 3) envio
-    await enviar(null);
-
-    async function enviar(justificativa) {
-      area.innerHTML = `<div class="text-center py-5"><div class="spinner-border text-primary" style="width:3rem;height:3rem"></div><p class="mt-3 fs-5">Salvando…</p></div>`;
-      try {
-        const res = await S.api.registrar({ ...dados, justificativa });
-        if (res.ok) return resultado(res.registro);
-        pedirMotivo(res);
-      } catch (e) {
-        area.innerHTML = `<div class="alert alert-danger">${esc(e.message)}</div>
-          <button class="btn btn-primary btn-lg w-100" id="de-novo"><i class="bi bi-arrow-repeat me-1"></i> Tentar de novo</button>`;
-        $("#de-novo", f).onclick = () => { f.remove(); fluxoRegistro(tipo); };
-      }
+    // 3) servidor confere de novo (local + rosto) e grava com a hora dele
+    area.innerHTML = carregando("Salvando…");
+    try {
+      const res = await S.api.registrar({ ...dados });
+      if (res.ok) return resultado(res.registro);
+      if (!res.face_ok) return falhou("Não reconhecemos o seu rosto. Tente de novo, de frente para a câmera e num lugar iluminado.", "bi-person-x");
+      return falhou("Você não está na faculdade. O registro só pode ser feito no campus.", "bi-geo-alt");
+    } catch (e) {
+      return falhou(e.message, "bi-wifi-off");
     }
 
-    function pedirMotivo(res) {
-      const motivos = [];
-      if (!res.local_ok) motivos.push("Você parece estar fora da faculdade.");
-      if (!res.face_ok) motivos.push(dados.descritor ? "Não reconhecemos o seu rosto." : "Não conseguimos ver o seu rosto.");
+    function falhou(msg, icone) {
       local.innerHTML = "";
-      area.innerHTML = `<div class="card border-0 shadow-sm"><div class="card-body">
-        <h2 class="h5 fw-bold"><i class="bi bi-exclamation-triangle text-warning me-1"></i> Não deu para confirmar</h2>
-        <p class="mb-3">${motivos.map(esc).join(" ")}</p>
-        <label for="just" class="form-label fw-semibold">Explique o motivo</label>
-        <textarea id="just" class="form-control mb-1" rows="3" maxlength="400" placeholder="Ex.: estou na sala 12 e o sinal não pegou"></textarea>
-        <div class="form-text mb-3">A coordenação vai ver e aprovar.</div>
-        <button class="btn btn-primary btn-lg w-100 mb-2" id="enviar-just"><i class="bi bi-send me-1"></i> Enviar</button>
-        <button class="btn btn-outline-secondary w-100" id="de-novo"><i class="bi bi-arrow-repeat me-1"></i> Tentar de novo</button>
-      </div></div>`;
-      $("#enviar-just", f).onclick = async () => {
-        const j = $("#just", f).value.trim();
-        if (j.length < 5) { toast("Escreva o motivo em poucas palavras.", "danger"); return; }
-        await enviar(j);
-      };
+      area.innerHTML = `<div class="text-center py-4">
+        <div class="icone-grande bg-danger-subtle text-danger"><i class="bi ${icone}"></i></div>
+        <h2 class="h4 fw-bold">Presença não registrada</h2>
+        <p class="fs-5">${esc(msg)}</p>
+        <button class="btn btn-primary btn-lg w-100 mb-2" id="de-novo"><i class="bi bi-arrow-repeat me-1"></i> Tentar de novo</button>
+        <button class="btn btn-outline-secondary w-100" id="voltar">Voltar</button></div>`;
       $("#de-novo", f).onclick = () => { f.remove(); fluxoRegistro(tipo); };
+      $("#voltar", f).onclick = voltar;
     }
 
     function resultado(r) {
-      const ok = r.status === "valido";
       local.innerHTML = "";
       $("#cancelar", f).hidden = true;
       area.innerHTML = `<div class="text-center py-4">
-        <div class="icone-grande ${ok ? "bg-success-subtle text-success" : "bg-warning-subtle text-warning"}"><i class="bi ${ok ? "bi-check-lg" : "bi-hourglass-split"}"></i></div>
-        <h2 class="h3 fw-bold">${ok ? `${TIPO[r.tipo]} registrada!` : "Enviado para aprovação"}</h2>
+        <div class="icone-grande bg-success-subtle text-success"><i class="bi bi-check-lg"></i></div>
+        <h2 class="h3 fw-bold">${TIPO[r.tipo]} registrada!</h2>
         <div class="display-5 fw-bold horas">${fHora(r.registrado_em)}</div>
         <p class="text-body-secondary">${fDataLonga(new Date(r.registrado_em))}</p>
-        ${ok ? "" : `<p>A coordenação vai analisar o seu pedido.</p>`}
         <button class="btn btn-primary btn-lg w-100 mt-2" id="concluir">OK</button></div>`;
       $("#concluir", f).onclick = () => { f.remove(); rota(); };
     }
   }
 
-  // ------------------------------------------------------------ painel (coordenação / reitoria)
-  const ABAS = [["hoje", "bi-calendar-check", "Hoje"], ["relatorio", "bi-file-earmark-text", "Relatório"], ["ajustes", "bi-gear", "Ajustes"]];
-  let nomes = {};
+  // ------------------------------------------------------------ relatório (coordenador e reitora)
+  function intervalo() {
+    return S.rel.modo === "dia" ? [S.rel.dia, S.rel.dia] : [S.rel.ini, S.rel.fim];
+  }
 
-  async function telaPainel() {
-    app.innerHTML = `${topo()}<div class="bg-white border-bottom"><div class="container-lg">
-      <ul class="nav nav-underline">${ABAS.map(([k, ic, t]) => `<li class="nav-item"><button class="nav-link py-3 ${S.aba === k ? "active" : ""}" data-aba="${k}">
-        <i class="bi ${ic} me-1"></i>${t}${k === "hoje" ? ` <span class="badge text-bg-warning d-none" id="cont-pend"></span>` : ""}</button></li>`).join("")}</ul></div></div>
-      <main class="container-lg py-4" id="painel"><div class="text-center py-5"><div class="spinner-border text-primary"></div></div></main>`;
-    ligarTopo();
-    $$("[data-aba]").forEach((b) => (b.onclick = () => { S.aba = b.dataset.aba; telaPainel(); }));
-    if (S.desassinar) { S.desassinar(); S.desassinar = null; }
-    S.desassinar = S.api.assinar((r) => aoNovoRegistro(r));
-    try {
-      if (S.aba === "hoje") await abaHoje();
-      else if (S.aba === "relatorio") await abaRelatorio();
-      else await abaAjustes();
-    } catch (e) {
-      $("#painel").innerHTML = `<div class="alert alert-danger">${esc(e.message)}</div>`;
+  // Monta as linhas do relatório: uma por professor por dia
+  function montarRelatorio(perfis, regs, ini, fim) {
+    const profs = perfis.filter((p) => p.ativo && p.papel !== "reitora").sort((a, b) => a.nome.localeCompare(b.nome));
+    const validos = regs.filter((r) => CONFIRMADO.includes(r.status)).sort((a, b) => a.registrado_em.localeCompare(b.registrado_em));
+    const dias = [];
+    for (let d = new Date(ini + "T12:00:00Z"); diaDe(d) <= fim && dias.length < 92; d.setUTCDate(d.getUTCDate() + 1)) dias.push(d.toISOString().slice(0, 10));
+    const linhas = [];
+    for (const dia of dias) for (const p of profs) {
+      const meus = validos.filter((r) => r.dia === dia && r.perfil_id === p.id);
+      const ent = meus.filter((r) => r.tipo === "entrada").map((r) => fHora(r.registrado_em));
+      const sai = meus.filter((r) => r.tipo === "saida").map((r) => fHora(r.registrado_em));
+      const ult = meus[meus.length - 1];
+      const situacao = !ult ? "Ausente" : ult.tipo === "entrada" ? (dia === hoje() ? "Na faculdade" : "Sem saída") : "Presente";
+      if (dias.length === 1 || meus.length) linhas.push({ dia, p, ent, sai, situacao });
     }
+    const resumo = profs.map((p) => ({ p, dias: new Set(linhas.filter((l) => l.p.id === p.id && l.ent.length).map((l) => l.dia)).size }));
+    return { profs, dias, linhas, resumo };
   }
 
-  async function aoNovoRegistro(r) {
-    if (!r || S.vista !== "painel" || S.aba !== "hoje" || r.dia !== S.dia) return;
-    await abaHoje(r.perfil_id).catch(() => {});
-    if (r.status === "valido" || r.status === "pendente") {
-      toast(`${nomes[r.perfil_id] || "Professor"}: ${TIPO[r.tipo].toLowerCase()} às ${fHora(r.registrado_em)}`, "primary");
-    }
-  }
+  async function telaRelatorio(destacar) {
+    const [ini, fim] = intervalo();
+    if (!destacar) app.innerHTML = `${topo()}<main class="container-lg py-4" id="rel"><div class="text-center py-5"><div class="spinner-border text-primary"></div></div></main>`;
+    if (!destacar) ligarTopo();
+    let perfis, regs;
+    try { [perfis, regs] = await Promise.all([S.api.perfis(), S.api.registrosPeriodo(ini, fim)]); }
+    catch (e) { $("#rel").innerHTML = `<div class="alert alert-danger">${esc(e.message)}</div>`; return; }
+    const R = montarRelatorio(perfis, regs, ini, fim);
+    S.ultimoRel = { R, ini, fim };
+    const umDia = S.rel.modo === "dia";
+    const presentes = umDia ? R.linhas.filter((l) => l.ent.length).length : null;
+    const titulo = umDia ? (ini === hoje() ? "Hoje · " : "") + fDataLonga(dataDoDia(ini)) : `De ${fDia(ini)} a ${fDia(fim)}`;
+    const cor = (s) => s === "Ausente" ? "text-bg-light border" : s === "Na faculdade" ? "text-bg-success" : s === "Sem saída" ? "text-bg-warning" : "text-bg-secondary";
 
-  function resumoDia(regs) {
-    const ativos = regs.filter((r) => r.status !== "recusado");
-    const ent = ativos.filter((r) => r.tipo === "entrada").map((r) => fHora(r.registrado_em));
-    const sai = ativos.filter((r) => r.tipo === "saida").map((r) => fHora(r.registrado_em));
-    const ult = ativos[ativos.length - 1];
-    const situacao = !ult ? `<span class="badge rounded-pill text-bg-light border">Sem registro</span>`
-      : ult.tipo === "entrada" ? `<span class="badge rounded-pill text-bg-success">Presente</span>`
-        : `<span class="badge rounded-pill text-bg-secondary">Saiu</span>`;
-    return { ent, sai, situacao, presente: !!ult, emSala: !!ult && ult.tipo === "entrada",
-      aguardando: regs.some((r) => r.status === "pendente") };
-  }
-
-  function problema(r) {
-    const p = [];
-    if (!r.local_ok) p.push("fora da faculdade");
-    if (!r.face_ok) p.push("rosto não reconhecido");
-    return p.join(" e ");
-  }
-
-  function itemAprovar(r, comData) {
-    return `<div class="list-group-item py-3"><div class="d-flex flex-wrap gap-2 align-items-center">
-      <div class="me-auto"><b>${esc(nomes[r.perfil_id] || "Professor")}</b> · ${TIPO[r.tipo]} às ${fHora(r.registrado_em)}${comData ? ` de ${fDia(r.dia)}` : ""}
-        <div class="small text-body-secondary">${esc(maiuscula(problema(r)))}. Motivo: “${esc(r.justificativa || "")}”</div></div>
-      <button class="btn btn-sm btn-outline-danger" data-rec="${r.id}"><i class="bi bi-x-lg"></i> Recusar</button>
-      <button class="btn btn-sm btn-success" data-apr="${r.id}"><i class="bi bi-check-lg"></i> Aprovar</button></div></div>`;
-  }
-
-  function ligarAprovacao(recarregar) {
-    $$("[data-apr],[data-rec]").forEach((b) => (b.onclick = async () => {
-      const aprovar = !!b.dataset.apr;
-      if (!aprovar && !(await confirmar("Recusar este registro?", "O professor ficará sem presença nesse horário.", "Recusar", "danger"))) return;
-      b.disabled = true;
-      try { await S.api.analisar(Number(b.dataset.apr || b.dataset.rec), aprovar); toast(aprovar ? "Aprovado" : "Recusado", aprovar ? "success" : "secondary"); recarregar(); }
-      catch (e) { toast(e.message, "danger"); b.disabled = false; }
-    }));
-  }
-
-  async function abaHoje(destacar) {
-    const [perfis, regs] = await Promise.all([S.api.perfis(), S.api.registrosPeriodo(S.dia, S.dia)]);
-    perfis.forEach((p) => (nomes[p.id] = p.nome));
-    const profs = perfis.filter((p) => p.ativo && p.papel !== "reitora");
-    regs.sort((a, b) => a.registrado_em.localeCompare(b.registrado_em));
-    const linhas = profs.map((p) => ({ p, l: resumoDia(regs.filter((r) => r.perfil_id === p.id)) }))
-      .sort((a, b) => (b.l.presente - a.l.presente) || a.p.nome.localeCompare(b.p.nome));
-    const pend = regs.filter((r) => r.status === "pendente");
-    const presentes = linhas.filter((x) => x.l.presente).length;
-    const ehHoje = S.dia === hoje();
-    const cont = $("#cont-pend");
-    if (cont) { cont.classList.toggle("d-none", !pend.length); cont.textContent = pend.length; }
-
-    let dica = "";
-    try { if (!localStorage.getItem("fd_dica_painel")) dica = `<div class="alert alert-info alert-dismissible" id="dica">
-      <b>Como usar:</b> aqui aparece quem já registrou presença. Pedidos de quem não conseguiu registrar ficam em <b>Para aprovar</b>. No fim do mês, use <b>Relatório</b>.
-      <button type="button" class="btn-close" id="fechar-dica" aria-label="Fechar"></button></div>`; } catch {}
-
-    $("#painel").innerHTML = `${dica}
-      <div class="d-flex flex-wrap align-items-end gap-3 mb-3">
-        <div class="me-auto"><h1 class="h3 fw-bold mb-0">${ehHoje ? "Hoje" : fDia(S.dia)}</h1>
-          <div class="text-body-secondary">${fDataLonga(dataDoDia(S.dia))}</div></div>
-        <div><label for="dia" class="form-label small mb-1">Ver outro dia</label>
-          <input type="date" id="dia" class="form-control" value="${S.dia}" max="${hoje()}"></div>
+    $("#rel").innerHTML = `
+      <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+        <h1 class="h3 fw-bold mb-0 me-auto">Relatório de presença</h1>
+        <button class="btn btn-primary btn-lg" id="pdf"><i class="bi bi-file-earmark-pdf me-1"></i> Baixar PDF</button>
       </div>
-      <div class="row g-3 mb-4">
-        <div class="col-4"><div class="card border-0 shadow-sm h-100"><div class="card-body"><div class="numero text-success">${presentes}</div><div class="text-body-secondary small">presentes</div></div></div></div>
-        <div class="col-4"><div class="card border-0 shadow-sm h-100"><div class="card-body"><div class="numero">${profs.length - presentes}</div><div class="text-body-secondary small">sem registro</div></div></div></div>
-        <div class="col-4"><div class="card border-0 shadow-sm h-100 ${pend.length ? "border border-warning" : ""}"><div class="card-body"><div class="numero ${pend.length ? "text-warning" : ""}">${pend.length}</div><div class="text-body-secondary small">para aprovar</div></div></div></div>
-      </div>
-      ${pend.length ? `<div class="card border-warning shadow-sm mb-4"><div class="card-header bg-warning-subtle fw-semibold"><i class="bi bi-hand-index me-1"></i> Para aprovar</div>
-        <div class="list-group list-group-flush">${pend.map((r) => itemAprovar(r)).join("")}</div></div>` : ""}
+      <div class="card border-0 shadow-sm mb-3"><div class="card-body">
+        <div class="btn-group mb-3" role="group">
+          <button class="btn ${umDia ? "btn-primary" : "btn-outline-primary"}" data-modo="dia">Um dia</button>
+          <button class="btn ${umDia ? "btn-outline-primary" : "btn-primary"}" data-modo="periodo">Período</button></div>
+        <div class="row g-2">${umDia
+          ? `<div class="col-sm-6"><label for="r-dia" class="form-label small mb-1">Dia</label><input type="date" id="r-dia" class="form-control" value="${S.rel.dia}" max="${hoje()}"></div>`
+          : `<div class="col-6"><label for="r-ini" class="form-label small mb-1">De</label><input type="date" id="r-ini" class="form-control" value="${S.rel.ini}" max="${hoje()}"></div>
+             <div class="col-6"><label for="r-fim" class="form-label small mb-1">Até</label><input type="date" id="r-fim" class="form-control" value="${S.rel.fim}" max="${hoje()}"></div>`}</div>
+      </div></div>
+      <div class="d-flex flex-wrap align-items-baseline gap-2 mb-2"><h2 class="h5 fw-bold mb-0 me-auto">${esc(titulo)}</h2>
+        ${umDia ? `<span class="text-body-secondary"><b class="text-success">${presentes}</b> de ${R.profs.length} registraram presença</span>` : ""}</div>
       <div class="card border-0 shadow-sm"><div class="table-responsive"><table class="table table-hover align-middle mb-0">
-        <thead class="table-light"><tr><th>Professor</th><th>Entrada</th><th>Saída</th><th>Situação</th></tr></thead>
-        <tbody>${linhas.map(({ p, l }) => `<tr class="${destacar === p.id ? "novo" : ""}">
-          <td><b>${esc(p.nome)}</b><div class="small text-body-secondary">Matrícula ${esc(p.matricula)}</div></td>
+        <thead class="table-light"><tr>${umDia ? "" : "<th>Data</th>"}<th>Professor</th><th>Entrada</th><th>Saída</th><th>Situação</th></tr></thead>
+        <tbody>${R.linhas.map((l) => `<tr class="${destacar === l.p.id ? "novo" : ""}">${umDia ? "" : `<td class="horas">${fDia(l.dia)}</td>`}
+          <td><b>${esc(l.p.nome)}</b><div class="small text-body-secondary">Matrícula ${esc(l.p.matricula)}</div></td>
           <td class="horas">${l.ent.join(", ") || "—"}</td><td class="horas">${l.sai.join(", ") || "—"}</td>
-          <td>${l.situacao}${l.aguardando ? ` <span class="badge rounded-pill text-bg-warning">Para aprovar</span>` : ""}</td></tr>`).join("")
-          || `<tr><td colspan="4" class="text-body-secondary">Nenhum professor cadastrado.</td></tr>`}</tbody></table></div></div>`;
-    $("#dia").onchange = (e) => { if (e.target.value) { S.dia = e.target.value; abaHoje(); } };
-    const fd = $("#fechar-dica");
-    if (fd) fd.onclick = () => { try { localStorage.setItem("fd_dica_painel", "1"); } catch {} $("#dica").remove(); };
-    ligarAprovacao(() => abaHoje());
+          <td><span class="badge rounded-pill ${cor(l.situacao)}">${l.situacao}</span></td></tr>`).join("")
+          || `<tr><td colspan="5" class="text-body-secondary">Nenhum registro neste período.</td></tr>`}</tbody></table></div></div>
+      ${umDia && ini === hoje() ? `<p class="small text-body-secondary mt-2"><i class="bi bi-broadcast me-1"></i>Atualiza sozinho quando alguém registra.</p>` : ""}`;
+
+    $$("[data-modo]").forEach((b) => (b.onclick = () => { S.rel.modo = b.dataset.modo; telaRelatorio(); }));
+    const muda = () => {
+      if (umDia) S.rel.dia = $("#r-dia").value || S.rel.dia;
+      else { S.rel.ini = $("#r-ini").value || S.rel.ini; S.rel.fim = $("#r-fim").value || S.rel.fim;
+        if (S.rel.ini > S.rel.fim) [S.rel.ini, S.rel.fim] = [S.rel.fim, S.rel.ini]; }
+      telaRelatorio();
+    };
+    $$("#r-dia,#r-ini,#r-fim").forEach((i) => (i.onchange = muda));
+    $("#pdf").onclick = () => gerarPdf();
+
+    if (!S.desassinar && umDia && ini === hoje()) {
+      S.desassinar = S.api.assinar((r) => {
+        if (r && S.vista === "relatorio" && S.rel.modo === "dia" && r.dia === S.rel.dia && CONFIRMADO.includes(r.status)) {
+          telaRelatorio(r.perfil_id).catch(() => {});
+        }
+      });
+    }
   }
 
-  // ---------- relatório do mês
-  async function abaRelatorio() {
-    const [a, m] = S.mes.split("-").map(Number);
-    const ini = `${S.mes}-01`;
-    const fim = `${S.mes}-${String(new Date(Date.UTC(a, m, 0)).getUTCDate()).padStart(2, "0")}`;
-    const [perfis, regs] = await Promise.all([S.api.perfis(), S.api.registrosPeriodo(ini, fim)]);
-    perfis.forEach((p) => (nomes[p.id] = p.nome));
-    regs.sort((x, y) => x.registrado_em.localeCompare(y.registrado_em));
-    const profs = perfis.filter((p) => p.ativo && p.papel !== "reitora");
-    const titulo = `${maiuscula(MESES[m - 1])} de ${a}`;
-    const resumo = profs.map((p) => {
-      const meus = regs.filter((r) => r.perfil_id === p.id);
-      const dias = new Set(meus.filter((r) => r.tipo === "entrada" && ["valido", "aprovado"].includes(r.status)).map((r) => r.dia));
-      return { p, dias: dias.size, pend: meus.filter((r) => r.status === "pendente").length, rec: meus.filter((r) => r.status === "recusado").length };
-    });
-    const chaves = [...new Set(regs.map((r) => r.dia + "|" + r.perfil_id))];
-    const detalhe = chaves.map((k) => {
-      const [dia, id] = k.split("|");
-      return { dia, p: perfis.find((x) => x.id === id) || { nome: "?", matricula: "" }, l: resumoDia(regs.filter((r) => r.dia === dia && r.perfil_id === id)) };
-    });
-    const pend = regs.filter((r) => r.status === "pendente");
-
-    $("#painel").innerHTML = `
-      <div class="so-impressao mb-3"><h2>${esc(cfg.INSTITUICAO)} · Folha de frequência docente</h2><p>${titulo}</p></div>
-      <div class="d-flex flex-wrap align-items-end gap-3 mb-3 nao-imprimir">
-        <div class="me-auto"><h1 class="h3 fw-bold mb-0">Relatório</h1><div class="text-body-secondary">${titulo}</div></div>
-        <div><label for="mes" class="form-label small mb-1">Mês</label><input type="month" id="mes" class="form-control" value="${S.mes}" max="${hoje().slice(0, 7)}"></div>
-        <button class="btn btn-success" id="csv"><i class="bi bi-file-earmark-spreadsheet me-1"></i> Baixar planilha</button>
-        <button class="btn btn-outline-primary" id="imprimir"><i class="bi bi-printer me-1"></i> Imprimir</button>
-      </div>
-      ${pend.length ? `<div class="card border-warning shadow-sm mb-4 nao-imprimir"><div class="card-header bg-warning-subtle fw-semibold">Para aprovar neste mês</div>
-        <div class="list-group list-group-flush">${pend.map((r) => itemAprovar(r, true)).join("")}</div></div>` : ""}
-      <div class="card border-0 shadow-sm mb-3"><div class="table-responsive"><table class="table align-middle mb-0">
-        <thead class="table-light"><tr><th>Professor</th><th class="text-end">Dias com presença</th><th class="text-end">Para aprovar</th><th class="text-end">Recusados</th></tr></thead>
-        <tbody>${resumo.map((x) => `<tr><td><b>${esc(x.p.nome)}</b> <span class="small text-body-secondary">${esc(x.p.matricula)}</span></td>
-          <td class="text-end fw-bold">${x.dias}</td><td class="text-end">${x.pend}</td><td class="text-end">${x.rec}</td></tr>`).join("")}</tbody></table></div></div>
-      <details ${detalhe.length ? "" : "hidden"}><summary class="mb-2">Ver todos os registros do mês</summary>
-        <div class="card border-0 shadow-sm"><div class="table-responsive"><table class="table table-sm align-middle mb-0">
-          <thead class="table-light"><tr><th>Data</th><th>Professor</th><th>Entrada</th><th>Saída</th></tr></thead>
-          <tbody>${detalhe.map((x) => `<tr><td class="horas">${fDia(x.dia)}</td><td>${esc(x.p.nome)}</td>
-            <td class="horas">${x.l.ent.join(", ") || "—"}</td><td class="horas">${x.l.sai.join(", ") || "—"}</td></tr>`).join("")}</tbody></table></div></div></details>
-      ${detalhe.length ? "" : `<p class="text-body-secondary">Nenhum registro neste mês.</p>`}
-      <div class="so-impressao assinaturas"><div>Coordenação</div><div>Reitoria</div></div>`;
-    $("#mes").onchange = (e) => { if (e.target.value) { S.mes = e.target.value; abaRelatorio(); } };
-    $("#imprimir").onclick = () => window.print();
-    $("#csv").onclick = () => baixarCsv(regs, perfis, `frequencia-${S.mes}.csv`);
-    ligarAprovacao(() => abaRelatorio());
+  async function imagemComoDataUrl(src) {
+    const img = new Image(); img.src = src; await img.decode();
+    const c = document.createElement("canvas"); c.width = img.naturalWidth; c.height = img.naturalHeight;
+    c.getContext("2d").drawImage(img, 0, 0);
+    return { url: c.toDataURL("image/png"), w: img.naturalWidth, h: img.naturalHeight };
   }
 
-  function baixarCsv(regs, perfis, nome) {
-    const c = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    const linhas = [["Data", "Professor", "Matrícula", "Tipo", "Hora", "Situação", "Na faculdade", "Rosto reconhecido", "Motivo"]];
-    regs.forEach((r) => {
-      const p = perfis.find((x) => x.id === r.perfil_id) || {};
-      linhas.push([fDia(r.dia), p.nome, p.matricula, TIPO[r.tipo], fHora(r.registrado_em), SITUACAO[r.status][0],
-        r.local_ok ? "Sim" : "Não", r.face_ok ? "Sim" : "Não", r.justificativa || ""]);
-    });
-    const blob = new Blob(["﻿" + linhas.map((l) => l.map(c).join(";")).join("\r\n")], { type: "text/csv;charset=utf-8" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob); a.download = nome;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  async function gerarPdf() {
+    const b = $("#pdf"); b.disabled = true; b.innerHTML = `<span class="spinner-border spinner-border-sm me-1"></span> Gerando…`;
+    try {
+      await carregarScript(JSPDF_JS); await carregarScript(AUTOTABLE_JS);
+      const { R, ini, fim } = S.ultimoRel;
+      const umDia = ini === fim;
+      const doc = new window.jspdf.jsPDF({ unit: "mm", format: "a4" });
+      const W = doc.internal.pageSize.getWidth();
+      const logo = await imagemComoDataUrl(LOGO).catch(() => null);
+      if (logo) doc.addImage(logo.url, "PNG", 14, 10, 28, 28 * logo.h / logo.w);
+      doc.setTextColor(...ROXO); doc.setFont("helvetica", "bold"); doc.setFontSize(15);
+      doc.text("Relatório de presença docente", W - 14, 17, { align: "right" });
+      doc.setFont("helvetica", "normal"); doc.setFontSize(10); doc.setTextColor(60);
+      doc.text(umDia ? fDataLonga(dataDoDia(ini)) + ` de ${ini.slice(0, 4)}` : `Período: ${fDia(ini)} a ${fDia(fim)}`, W - 14, 23, { align: "right" });
+      doc.text(S.conf ? S.conf.campus_nome : cfg.INSTITUICAO, W - 14, 28, { align: "right" });
+      doc.setDrawColor(...LARANJA); doc.setLineWidth(0.8); doc.line(14, 33, W - 14, 33);
+
+      let y = 39;
+      if (umDia) {
+        const pres = R.linhas.filter((l) => l.ent.length).length;
+        doc.setTextColor(30); doc.setFontSize(11);
+        doc.text(`Registraram presença: ${pres} de ${R.profs.length} professores`, 14, y); y += 4;
+      }
+      const cab = umDia ? ["Professor", "Matrícula", "Entrada", "Saída", "Situação"] : ["Data", "Professor", "Matrícula", "Entrada", "Saída", "Situação"];
+      const corpo = R.linhas.map((l) => (umDia ? [] : [fDia(l.dia)]).concat([l.p.nome, l.p.matricula, l.ent.join(", ") || "—", l.sai.join(", ") || "—", l.situacao]));
+      window.autoTable(doc, {
+        startY: y + 2, head: [cab], body: corpo.length ? corpo : [[{ content: "Nenhum registro neste período.", colSpan: cab.length }]],
+        styles: { font: "helvetica", fontSize: 10, cellPadding: 2.5 }, headStyles: { fillColor: ROXO, textColor: 255 },
+        alternateRowStyles: { fillColor: [248, 243, 247] }, margin: { left: 14, right: 14, bottom: 22 },
+        didParseCell: (d) => { if (d.section === "body" && d.column.index === cab.length - 1 && d.cell.raw === "Ausente") d.cell.styles.textColor = [180, 40, 40]; }
+      });
+      if (!umDia && R.resumo.length) {
+        window.autoTable(doc, {
+          startY: doc.lastAutoTable.finalY + 8, head: [["Professor", "Matrícula", "Dias com presença"]],
+          body: R.resumo.map((x) => [x.p.nome, x.p.matricula, String(x.dias)]),
+          styles: { fontSize: 10, cellPadding: 2.5 }, headStyles: { fillColor: LARANJA, textColor: 255 }, margin: { left: 14, right: 14, bottom: 22 }
+        });
+      }
+      const geradoEm = `${fDia(hoje())} às ${fHora(agoraServ())}`;
+      const n = doc.getNumberOfPages();
+      for (let i = 1; i <= n; i++) {
+        doc.setPage(i); doc.setFontSize(8); doc.setTextColor(110);
+        doc.text(`Gerado em ${geradoEm} por ${S.perfil.nome}.`, 14, 286);
+        doc.text("Horários do servidor. Presença confirmada por localização e reconhecimento facial.", 14, 290);
+        doc.text(`Página ${i} de ${n}`, W - 14, 286, { align: "right" });
+      }
+      const nome = umDia ? `presenca-${ini}.pdf` : `presenca-${ini}-a-${fim}.pdf`;
+      doc.save(nome);
+      toast("PDF baixado: " + nome, "success");
+    } catch (e) {
+      toast("Não foi possível gerar o PDF. " + e.message, "danger");
+    }
+    b.disabled = false; b.innerHTML = `<i class="bi bi-file-earmark-pdf me-1"></i> Baixar PDF`;
   }
 
-  // ---------- ajustes: local da faculdade + professores
-  async function abaAjustes() {
+  // ------------------------------------------------------------ ajustes (coordenador)
+  async function telaAjustes() {
+    app.innerHTML = `${topo()}<main class="container-lg py-4" id="aj"><div class="text-center py-5"><div class="spinner-border text-primary"></div></div></main>`;
+    ligarTopo();
     const [c, perfis] = await Promise.all([S.api.config(), S.api.perfis()]);
     S.conf = c;
     const temLocal = c.campus_lat != null;
     const RAIOS = [100, 150, 200, 300, 500];
     const mapa = (lat, lng) => `<a href="https://www.google.com/maps?q=${lat},${lng}" target="_blank" rel="noopener">ver no mapa</a>`;
 
-    $("#painel").innerHTML = `<h1 class="h3 fw-bold mb-3">Ajustes</h1>
+    $("#aj").innerHTML = `<h1 class="h3 fw-bold mb-3">Ajustes</h1>
       <div class="row g-4">
       <div class="col-lg-6"><div class="card border-0 shadow-sm h-100"><div class="card-body">
         <h2 class="h5 fw-bold"><i class="bi bi-geo-alt me-1"></i> Local da faculdade</h2>
@@ -609,7 +577,7 @@
       <div class="col-lg-6"><div class="card border-0 shadow-sm h-100"><div class="card-body">
         <h2 class="h5 fw-bold"><i class="bi bi-people me-1"></i> Professores</h2>
         <p class="text-body-secondary">Se alguém trocou de celular ou não é reconhecido, use “Refazer rosto”.</p>
-        <ul class="list-group">${perfis.map((p) => `<li class="list-group-item d-flex align-items-center gap-2">
+        <ul class="list-group">${perfis.filter((p) => p.papel !== "reitora").map((p) => `<li class="list-group-item d-flex align-items-center gap-2">
           <div class="me-auto"><b>${esc(p.nome)}</b><div class="small text-body-secondary">Matrícula ${esc(p.matricula)}</div></div>
           ${p.face_cadastrada_em ? `<span class="badge text-bg-success">Rosto ok</span>
             <button class="btn btn-sm btn-outline-secondary" data-reset="${esc(p.id)}" data-nome="${esc(p.nome)}">Refazer rosto</button>`
@@ -632,12 +600,12 @@
       try {
         await S.api.salvarConfig({ campus_nome: c.campus_nome, campus_lat: pos.lat, campus_lng: pos.lng,
           raio_m: Number($("#c-raio").value), precisao_max_m: c.precisao_max_m });
-        toast("Salvo!", "success"); abaAjustes();
+        toast("Salvo!", "success"); telaAjustes();
       } catch (e) { toast(e.message, "danger"); }
     };
     $$("[data-reset]").forEach((b) => (b.onclick = async () => {
       if (!(await confirmar("Refazer o rosto?", `${b.dataset.nome} vai cadastrar o rosto de novo no próximo acesso.`, "Refazer"))) return;
-      try { await S.api.resetarFace(b.dataset.reset); toast("Pronto. O cadastro do rosto foi liberado.", "success"); abaAjustes(); }
+      try { await S.api.resetarFace(b.dataset.reset); toast("Pronto. O cadastro do rosto foi liberado.", "success"); telaAjustes(); }
       catch (e) { toast(e.message, "danger"); }
     }));
     const l = $("#c-limpar");
