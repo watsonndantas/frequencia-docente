@@ -9,6 +9,7 @@
   function erro(e) {
     const m = (e && e.message) || String(e || "Erro desconhecido");
     if (/Invalid login credentials/i.test(m)) return new Error("Matrícula ou senha incorretos.");
+    if (/rate limit|too many requests|429/i.test(m)) return new Error("Muitas tentativas seguidas. Por segurança, aguarde 5 minutos e tente de novo.");
     if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return new Error("Sem conexão com o servidor. Verifique a internet.");
     if (/should be different from the old password/i.test(m)) return new Error("A nova senha precisa ser diferente da atual.");
     if (/Password should be at least|weak/i.test(m)) return new Error("Senha fraca. Use pelo menos 6 caracteres.");
