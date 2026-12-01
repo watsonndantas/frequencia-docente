@@ -32,9 +32,12 @@ create table if not exists public.perfis (
   face_descritor      double precision[],   -- 128 números; NÃO é a foto
   face_cadastrada_em  timestamptz,
   consentimento_em    timestamptz,
+  senha_trocada_em    timestamptz,          -- vazio = precisa trocar a senha no próximo acesso
   ativo               boolean not null default true,
   criado_em           timestamptz not null default now()
 );
+
+alter table public.perfis add column if not exists senha_trocada_em timestamptz;
 
 create table if not exists public.registros (
   id              bigint generated always as identity primary key,
@@ -120,7 +123,7 @@ create policy registros_ler on public.registros for select to authenticated
 -- E a assinatura facial nunca sai do banco (coluna sem permissão de leitura).
 revoke all on public.perfis, public.registros, public.config from anon, authenticated;
 grant select on public.config to authenticated;
-grant select (id, matricula, nome, papel, face_cadastrada_em, consentimento_em, ativo, criado_em)
+grant select (id, matricula, nome, papel, face_cadastrada_em, consentimento_em, senha_trocada_em, ativo, criado_em)
   on public.perfis to authenticated;
 grant select on public.registros to authenticated;
 grant all on public.perfis, public.registros, public.config to service_role;
@@ -204,6 +207,15 @@ begin
   return json_build_object('ok', true, 'registro', row_to_json(r));
 end $$;
 
+-- Marca que o usuário já trocou a senha provisória (a troca em si é feita pelo Supabase Auth).
+create or replace function public.marcar_senha_trocada()
+returns json language plpgsql security definer set search_path = public as $$
+begin
+  update perfis set senha_trocada_em = now() where id = auth.uid();
+  if not found then raise exception 'Perfil não encontrado.'; end if;
+  return json_build_object('ok', true);
+end $$;
+
 create or replace function public.analisar_registro(p_id bigint, p_aprovar boolean)
 returns json language plpgsql security definer set search_path = public as $$
 begin
@@ -241,6 +253,8 @@ revoke execute on function public.registrar_presenca(double precision, double pr
 revoke execute on function public.analisar_registro(bigint, boolean) from anon, public;
 revoke execute on function public.resetar_face(uuid) from anon, public;
 revoke execute on function public.salvar_config(text, double precision, double precision, int, int) from anon, public;
+revoke execute on function public.marcar_senha_trocada() from anon, public;
+grant execute on function public.marcar_senha_trocada() to authenticated;
 grant execute on function public.agora(), public.eh_admin(),
   public.salvar_face(double precision[]),
   public.registrar_presenca(double precision, double precision, double precision, double precision[], text),
