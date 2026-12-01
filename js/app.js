@@ -139,7 +139,8 @@
       S.perfil = await S.api.sessao();
     } catch (e) {
       app.innerHTML = `<div class="container estreito py-5"><div class="alert alert-danger">${esc(e.message)}</div>
-        <button class="btn btn-primary w-100" onclick="location.reload()">Tentar de novo</button></div>`;
+        <button class="btn btn-primary w-100" id="recarregar">Tentar de novo</button></div>`;
+      $("#recarregar").onclick = () => location.reload();
       return;
     }
     if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
@@ -208,7 +209,7 @@
   function telaTrocarSenha(voluntaria) {
     pararTudo();
     const campo = (id, rotulo, ac) => `<div class="mb-3"><label for="${id}" class="form-label fw-semibold">${rotulo}</label>
-      <div class="input-group input-group-lg"><input id="${id}" type="password" class="form-control" autocomplete="${ac}" minlength="6" required>
+      <div class="input-group input-group-lg"><input id="${id}" type="password" class="form-control" autocomplete="${ac}" minlength="8" required>
       <button type="button" class="btn btn-outline-secondary" data-ver="${id}" aria-label="Mostrar senha"><i class="bi bi-eye"></i></button></div></div>`;
     app.innerHTML = `${voluntaria ? topo() : faixaDemo()}<main class="container estreito py-4">
       ${voluntaria ? "" : `<div class="text-center mb-3"><img src="${LOGO}" alt="UNIFACID Wyden" class="login-logo"></div>`}
@@ -222,7 +223,7 @@
           ${campo("nova", "Nova senha", "new-password")}
           ${campo("repete", "Repita a nova senha", "new-password")}
           <ul class="small text-body-secondary mb-4 ps-3">
-            <li>Pelo menos 6 caracteres</li><li>Diferente de 123456 e da sua matrícula</li></ul>
+            <li>Pelo menos 8 caracteres, com letras e números</li><li>Diferente de 123456 e da sua matrícula</li></ul>
           <button class="btn btn-primary btn-lg w-100" id="salvar-senha" type="submit"><i class="bi bi-check-lg me-1"></i> Salvar nova senha</button>
           ${voluntaria ? `<button type="button" class="btn btn-link text-body-secondary w-100 mt-2" id="cancelar-senha">Cancelar</button>`
             : `<button type="button" class="btn btn-link text-body-secondary w-100 mt-2" id="sair-senha">Sair</button>`}
@@ -238,7 +239,8 @@
       e.preventDefault();
       const nova = $("#nova").value, rep = $("#repete").value;
       const erro = (t) => { $("#err").innerHTML = `<div class="alert alert-danger py-2">${esc(t)}</div>`; };
-      if (nova.length < 6) return erro("A senha precisa ter pelo menos 6 caracteres.");
+      if (nova.length < 8 || !/[A-Za-zÀ-ÿ]/.test(nova) || !/[0-9]/.test(nova)) return erro("A senha precisa ter pelo menos 8 caracteres, com letras e números.");
+      if (/^(.)\1+$/.test(nova) || /^(12345678|123456789|abcd1234|senha123|unifacid1)/i.test(nova)) return erro("Essa senha é muito fácil de adivinhar. Escolha outra.");
       if (nova === "123456" || nova === S.perfil.matricula) return erro("Escolha uma senha diferente de 123456 e da sua matrícula.");
       if (nova !== rep) return erro("As duas senhas não são iguais.");
       const b = $("#salvar-senha"); b.disabled = true; b.innerHTML = `<span class="spinner-border spinner-border-sm me-1"></span> Salvando…`;
