@@ -94,11 +94,11 @@
   }
 
   // ---------------------------------------------------------- Demonstração
-  const CHAVE = "fd_demo_v2";
+  const CHAVE = "fd_demo_v3";
   const SESSAO = "fd_demo_sessao";
 
   function semente() {
-    const p = (id, matricula, nome, papel) => ({ id, matricula, nome, papel, senha: "1234",
+    const p = (id, matricula, nome, papel) => ({ id, matricula, nome, papel, senha: "123456",
       face_descritor: null, face_cadastrada_em: null, consentimento_em: null, ativo: true,
       criado_em: new Date().toISOString() });
     return {
@@ -106,11 +106,11 @@
       config: { id: 1, campus_nome: "UNIFACID Wyden · Horto", campus_lat: -5.0692048, campus_lng: -42.7788554,
         raio_m: 150, precisao_max_m: 100, limiar_face: 0.45 },
       perfis: [
-        p("demo-1001", "1001", "Ana Souza", "professor"),
-        p("demo-1002", "1002", "Bruno Lima", "professor"),
-        p("demo-1003", "1003", "Carla Mendes", "professor"),
-        p("demo-9001", "9001", "Coordenação de ADS", "coordenador"),
-        p("demo-9002", "9002", "Reitoria", "reitora")
+        p("demo-1001", "1001", "Professor 1", "professor"),
+        p("demo-1002", "1002", "Professor 2", "professor"),
+        p("demo-1003", "1003", "Professor 3", "professor"),
+        p("demo-5001", "5001", "Coordenador", "coordenador"),
+        p("demo-9001", "9001", "Reitora", "reitora")
       ],
       registros: []
     };

@@ -72,7 +72,7 @@
     if (S.vista === "relatorio") passos = [
       ["bi-calendar", "Escolha <b>um dia</b> ou um <b>período</b>."],
       ["bi-table", "A lista mostra a hora de entrada e de saída de cada professor."],
-      ["bi-file-earmark-pdf", "Toque em <b>Baixar PDF</b> para salvar ou imprimir o relatório."]];
+      ["bi-file-earmark-pdf", "Toque em <b>Baixar PDF</b> para salvar ou imprimir o relatório."]].concat(ehCoord() ? [["bi-hand-index", "Quando um professor envia uma <b>justificativa</b>, ela aparece no topo do relatório para você aprovar ou recusar."]] : []);
     else if (S.vista === "ajustes") passos = [
       ["bi-geo-alt", "O registro só vale perto do <b>local da faculdade</b>."],
       ["bi-crosshair", "Para mudar o local, vá até a faculdade e toque em <b>Usar minha localização atual</b> e depois em <b>Salvar</b>."],
@@ -80,7 +80,8 @@
     else passos = [
       ["bi-box-arrow-in-right", "Ao chegar na faculdade, toque em <b>Registrar entrada</b>."],
       ["bi-camera", "Permita a localização e a câmera. Olhe para a câmera e vire o rosto quando o app pedir."],
-      ["bi-box-arrow-right", "Ao sair, toque em <b>Registrar saída</b> e faça o mesmo."]];
+      ["bi-box-arrow-right", "Ao sair, toque em <b>Registrar saída</b> e faça o mesmo."],
+      ["bi-chat-left-text", "Se não funcionar, toque em <b>Enviar justificativa</b>. A coordenação aprova."]];
     janela(`<h5 class="mb-3">Como funciona</h5><ol class="list-unstyled mb-0 d-grid gap-3">${passos.map(([ic, t], i) =>
       `<li class="d-flex gap-3"><span class="badge rounded-circle text-bg-primary fs-6" style="width:2rem;height:2rem;display:grid;place-items:center">${i + 1}</span><span><i class="bi ${ic} me-1"></i>${t}</span></li>`).join("")}</ol>`,
       `<button class="btn btn-primary" data-r="ok">Entendi</button>`);
@@ -177,7 +178,7 @@
             <button type="button" class="btn btn-outline-secondary" id="ver" aria-label="Mostrar senha"><i class="bi bi-eye"></i></button></div></div>
           <button class="btn btn-primary btn-lg w-100" id="entrar" type="submit"><i class="bi bi-box-arrow-in-right me-1"></i> Entrar</button>
         </form></div></div>
-      ${demo ? `<p class="small text-body-secondary text-center mt-3">Teste: professores 1001, 1002, 1003 · coordenação 9001 · reitoria 9002 · senha 1234</p>` : ""}
+      ${demo ? `<p class="small text-body-secondary text-center mt-3">Teste: professores 1001, 1002, 1003 · coordenador 5001 · reitora 9001 · senha 123456</p>` : ""}
     </main>`;
     $("#ver").onclick = () => {
       const s = $("#sen"); const mostra = s.type === "password";
@@ -290,10 +291,11 @@
   async function telaPresenca() {
     let regs = [];
     try { regs = await S.api.meusRegistros(40); } catch (e) { toast(e.message, "danger"); }
-    regs = regs.filter((r) => CONFIRMADO.includes(r.status));
+    regs = regs.filter((r) => r.status !== "recusado" || r.dia === hoje());
     const dHoje = hoje();
     const deHoje = regs.filter((r) => r.dia === dHoje).sort((a, b) => a.registrado_em.localeCompare(b.registrado_em));
-    const proximo = deHoje.length && deHoje[deHoje.length - 1].tipo === "entrada" ? "saida" : "entrada";
+    const ativos = deHoje.filter((r) => r.status !== "recusado");
+    const proximo = ativos.length && ativos[ativos.length - 1].tipo === "entrada" ? "saida" : "entrada";
     const semCampus = !S.conf || S.conf.campus_lat == null;
     const anteriores = regs.filter((r) => r.dia !== dHoje).slice(0, 10);
 
@@ -324,10 +326,11 @@
     return `<ul class="list-group list-group-flush">${lista.map((r) => `<li class="list-group-item d-flex align-items-center gap-3">
       <i class="bi ${r.tipo === "entrada" ? "bi-box-arrow-in-right text-primary" : "bi-box-arrow-right"} fs-5" ${r.tipo === "saida" ? 'style="color:var(--destaque)"' : ""}></i>
       <span class="flex-grow-1">${TIPO[r.tipo]}${comDia ? ` <small class="text-body-secondary">· ${fDia(r.dia)}</small>` : ""}</span>
+      ${r.status === "pendente" ? `<span class="badge rounded-pill text-bg-warning">Aguardando aprovação</span>` : r.status === "recusado" ? `<span class="badge rounded-pill text-bg-danger">Recusada</span>` : ""}
       <span class="fw-bold horas">${fHora(r.registrado_em)}</span></li>`).join("")}</ul>`;
   }
 
-  // Registro: localização + rosto. Só vale se os dois conferirem.
+  // Registro: localização + rosto. Se algo falhar, o professor pode justificar e a coordenação aprova.
   async function fluxoRegistro(tipo) {
     pararTudo();
     S.cancelar = false;
@@ -377,6 +380,7 @@
     try {
       const res = await S.api.registrar({ ...dados });
       if (res.ok) return resultado(res.registro);
+      dados.problema = !res.face_ok ? "rosto" : "local";
       if (!res.face_ok) return falhou("Não reconhecemos o seu rosto. Tente de novo, de frente para a câmera e num lugar iluminado.", "bi-person-x");
       return falhou("Você não está na faculdade. O registro só pode ser feito no campus.", "bi-geo-alt");
     } catch (e) {
@@ -387,20 +391,46 @@
       local.innerHTML = "";
       area.innerHTML = `<div class="text-center py-4">
         <div class="icone-grande bg-danger-subtle text-danger"><i class="bi ${icone}"></i></div>
-        <h2 class="h4 fw-bold">Presença não registrada</h2>
+        <h2 class="h4 fw-bold">Presença não confirmada</h2>
         <p class="fs-5">${esc(msg)}</p>
         <button class="btn btn-primary btn-lg w-100 mb-2" id="de-novo"><i class="bi bi-arrow-repeat me-1"></i> Tentar de novo</button>
-        <button class="btn btn-outline-secondary w-100" id="voltar">Voltar</button></div>`;
+        <button class="btn btn-outline-primary btn-lg w-100 mb-2" id="justificar"><i class="bi bi-chat-left-text me-1"></i> Enviar justificativa</button>
+        <button class="btn btn-link text-body-secondary w-100" id="voltar">Voltar</button></div>`;
       $("#de-novo", f).onclick = () => { f.remove(); fluxoRegistro(tipo); };
+      $("#justificar", f).onclick = () => justificar(msg);
       $("#voltar", f).onclick = voltar;
+    }
+
+    function justificar(msg) {
+      area.innerHTML = `<div class="card border-0 shadow-sm"><div class="card-body">
+        <h2 class="h5 fw-bold mb-1">Justificativa</h2>
+        <p class="text-body-secondary small mb-3">${esc(msg)}</p>
+        <label for="just" class="form-label fw-semibold">Explique o que aconteceu</label>
+        <textarea id="just" class="form-control mb-1" rows="4" maxlength="400" placeholder="Ex.: estou na sala 12 do bloco B e a localização não funcionou"></textarea>
+        <div class="form-text mb-3">Sua ${rotulo} fica registrada com o horário de agora e a coordenação aprova ou recusa.</div>
+        <button class="btn btn-primary btn-lg w-100 mb-2" id="enviar-just"><i class="bi bi-send me-1"></i> Enviar</button>
+        <button class="btn btn-link text-body-secondary w-100" id="voltar2">Voltar</button></div></div>`;
+      $("#voltar2", f).onclick = voltar;
+      $("#enviar-just", f).onclick = async () => {
+        const j = $("#just", f).value.trim();
+        if (j.length < 5) { toast("Escreva o motivo em poucas palavras.", "danger"); return; }
+        area.innerHTML = carregando("Enviando…");
+        try {
+          const res = await S.api.registrar({ ...dados, justificativa: j });
+          if (res.ok) return resultado(res.registro);
+          throw new Error("Não foi possível enviar. Tente de novo.");
+        } catch (e) { falhou(e.message, "bi-wifi-off"); }
+      };
     }
 
     function resultado(r) {
       local.innerHTML = "";
       $("#cancelar", f).hidden = true;
+      const ok = r.status === "valido";
       area.innerHTML = `<div class="text-center py-4">
-        <div class="icone-grande bg-success-subtle text-success"><i class="bi bi-check-lg"></i></div>
-        <h2 class="h3 fw-bold">${TIPO[r.tipo]} registrada!</h2>
+        <div class="icone-grande ${ok ? "bg-success-subtle text-success" : "bg-warning-subtle text-warning"}"><i class="bi ${ok ? "bi-check-lg" : "bi-hourglass-split"}"></i></div>
+        <h2 class="h3 fw-bold">${ok ? `${TIPO[r.tipo]} registrada!` : "Justificativa enviada"}</h2>
+        ${ok ? "" : `<p class="mb-1">A coordenação vai aprovar ou recusar.</p>`}
         <div class="display-5 fw-bold horas">${fHora(r.registrado_em)}</div>
         <p class="text-body-secondary">${fDataLonga(new Date(r.registrado_em))}</p>
         <button class="btn btn-primary btn-lg w-100 mt-2" id="concluir">OK</button></div>`;
@@ -417,6 +447,7 @@
   function montarRelatorio(perfis, regs, ini, fim) {
     const profs = perfis.filter((p) => p.ativo && p.papel !== "reitora").sort((a, b) => a.nome.localeCompare(b.nome));
     const validos = regs.filter((r) => CONFIRMADO.includes(r.status)).sort((a, b) => a.registrado_em.localeCompare(b.registrado_em));
+    const pendentes = regs.filter((r) => r.status === "pendente");
     const dias = [];
     for (let d = new Date(ini + "T12:00:00Z"); diaDe(d) <= fim && dias.length < 92; d.setUTCDate(d.getUTCDate() + 1)) dias.push(d.toISOString().slice(0, 10));
     const linhas = [];
@@ -425,11 +456,13 @@
       const ent = meus.filter((r) => r.tipo === "entrada").map((r) => fHora(r.registrado_em));
       const sai = meus.filter((r) => r.tipo === "saida").map((r) => fHora(r.registrado_em));
       const ult = meus[meus.length - 1];
-      const situacao = !ult ? "Ausente" : ult.tipo === "entrada" ? (dia === hoje() ? "Na faculdade" : "Sem saída") : "Presente";
-      if (dias.length === 1 || meus.length) linhas.push({ dia, p, ent, sai, situacao });
+      const aguardando = pendentes.some((r) => r.dia === dia && r.perfil_id === p.id);
+      let situacao = !ult ? "Ausente" : ult.tipo === "entrada" ? (dia === hoje() ? "Na faculdade" : "Sem saída") : "Presente";
+      if (aguardando && !ent.length) situacao = "Aguardando aprovação";
+      if (dias.length === 1 || meus.length || aguardando) linhas.push({ dia, p, ent, sai, situacao, aguardando });
     }
     const resumo = profs.map((p) => ({ p, dias: new Set(linhas.filter((l) => l.p.id === p.id && l.ent.length).map((l) => l.dia)).size }));
-    return { profs, dias, linhas, resumo };
+    return { profs, dias, linhas, resumo, pendentes: pendentes.sort((a, b) => a.registrado_em.localeCompare(b.registrado_em)) };
   }
 
   async function telaRelatorio(destacar) {
@@ -444,7 +477,16 @@
     const umDia = S.rel.modo === "dia";
     const presentes = umDia ? R.linhas.filter((l) => l.ent.length).length : null;
     const titulo = umDia ? (ini === hoje() ? "Hoje · " : "") + fDataLonga(dataDoDia(ini)) : `De ${fDia(ini)} a ${fDia(fim)}`;
-    const cor = (s) => s === "Ausente" ? "text-bg-light border" : s === "Na faculdade" ? "text-bg-success" : s === "Sem saída" ? "text-bg-warning" : "text-bg-secondary";
+    const cor = (s) => s === "Ausente" ? "text-bg-light border" : s === "Na faculdade" ? "text-bg-success" : s === "Sem saída" || s === "Aguardando aprovação" ? "text-bg-warning" : "text-bg-secondary";
+    const nomes = Object.fromEntries(perfis.map((p) => [p.id, p.nome]));
+    const motivo = (r) => [!r.local_ok ? "fora da faculdade" : "", !r.face_ok ? "rosto não reconhecido" : ""].filter(Boolean).join(" e ");
+    const blocoAprovar = ehCoord() && R.pendentes.length ? `<div class="card border-warning shadow-sm mb-3"><div class="card-header bg-warning-subtle fw-semibold">
+        <i class="bi bi-hand-index me-1"></i> Justificativas para aprovar (${R.pendentes.length})</div>
+      <div class="list-group list-group-flush">${R.pendentes.map((r) => `<div class="list-group-item py-3"><div class="d-flex flex-wrap gap-2 align-items-center">
+        <div class="me-auto"><b>${esc(nomes[r.perfil_id] || "Professor")}</b> · ${TIPO[r.tipo]} às ${fHora(r.registrado_em)}${umDia ? "" : ` de ${fDia(r.dia)}`}
+          <div class="small text-body-secondary">${esc(maiuscula(motivo(r) || "verificação não concluída"))}. Motivo: “${esc(r.justificativa || "")}”</div></div>
+        <button class="btn btn-sm btn-outline-danger" data-rec="${r.id}"><i class="bi bi-x-lg"></i> Recusar</button>
+        <button class="btn btn-sm btn-success" data-apr="${r.id}"><i class="bi bi-check-lg"></i> Aprovar</button></div></div>`).join("")}</div></div>` : "";
 
     $("#rel").innerHTML = `
       <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
@@ -460,6 +502,7 @@
           : `<div class="col-6"><label for="r-ini" class="form-label small mb-1">De</label><input type="date" id="r-ini" class="form-control" value="${S.rel.ini}" max="${hoje()}"></div>
              <div class="col-6"><label for="r-fim" class="form-label small mb-1">Até</label><input type="date" id="r-fim" class="form-control" value="${S.rel.fim}" max="${hoje()}"></div>`}</div>
       </div></div>
+      ${blocoAprovar}
       <div class="d-flex flex-wrap align-items-baseline gap-2 mb-2"><h2 class="h5 fw-bold mb-0 me-auto">${esc(titulo)}</h2>
         ${umDia ? `<span class="text-body-secondary"><b class="text-success">${presentes}</b> de ${R.profs.length} registraram presença</span>` : ""}</div>
       <div class="card border-0 shadow-sm"><div class="table-responsive"><table class="table table-hover align-middle mb-0">
@@ -480,10 +523,17 @@
     };
     $$("#r-dia,#r-ini,#r-fim").forEach((i) => (i.onchange = muda));
     $("#pdf").onclick = () => gerarPdf();
+    $$("[data-apr],[data-rec]").forEach((b) => (b.onclick = async () => {
+      const aprovar = !!b.dataset.apr;
+      if (!aprovar && !(await confirmar("Recusar esta justificativa?", "O professor ficará sem presença nesse horário.", "Recusar", "danger"))) return;
+      b.disabled = true;
+      try { await S.api.analisar(Number(b.dataset.apr || b.dataset.rec), aprovar); toast(aprovar ? "Aprovado" : "Recusado", aprovar ? "success" : "secondary"); telaRelatorio(); }
+      catch (e) { toast(e.message, "danger"); b.disabled = false; }
+    }));
 
     if (!S.desassinar && umDia && ini === hoje()) {
       S.desassinar = S.api.assinar((r) => {
-        if (r && S.vista === "relatorio" && S.rel.modo === "dia" && r.dia === S.rel.dia && CONFIRMADO.includes(r.status)) {
+        if (r && S.vista === "relatorio" && S.rel.modo === "dia" && r.dia === S.rel.dia && r.status !== "recusado") {
           telaRelatorio(r.perfil_id).catch(() => {});
         }
       });
