@@ -1,7 +1,7 @@
 // Service worker: permite instalar o app na tela inicial e abre rápido.
 // Arquivos do app: rede primeiro (sempre a versão nova), cache se estiver offline.
 // Modelos de reconhecimento facial: cache primeiro (são grandes e não mudam).
-const VERSAO = "fd-v2";
+const VERSAO = "fd-v3";
 const APP = ["./", "index.html", "css/styles.css", "js/config.js", "js/api.js", "js/face.js", "js/app.js",
   "manifest.webmanifest", "icons/icon.svg", "icons/logo.png", "icons/icon-192.png"];
 

@@ -3,10 +3,12 @@
 > **Já está no ar:** https://watsonndantas.github.io/frequencia-docente/
 > Banco: projeto Supabase **frequencia-docente** (região São Paulo), já com o `schema.sql` aplicado, cadastro público desligado e confirmação de e-mail desligada.
 
-App web instalável no celular (PWA) para o professor registrar **entrada e saída** com **reconhecimento facial com prova de vida** e **localização**. A coordenação e a reitoria acompanham tudo num **painel em tempo real**.
+App web instalável no celular (PWA) que registra **só a hora em que o professor entrou e saiu da faculdade**. Cada registro só vale se a **localização** (estar no campus) e o **reconhecimento facial** conferirem.
 
-- **Professor:** faz login com matrícula e senha, aceita o termo (LGPD), cadastra o rosto uma única vez e depois registra com um toque.
-- **Coordenação/Reitoria:** veem a frequência do dia, analisam justificativas, geram o relatório mensal (planilha ou PDF), refazem cadastros de rosto e configuram o campus.
+- **Professor:** entra com matrícula e senha, cadastra o rosto uma vez e depois toca em **Registrar entrada** / **Registrar saída**.
+- **Coordenador:** registra a própria presença, vê o **relatório** do dia (atualiza sozinho) e usa **Ajustes** (local do campus e refazer rosto).
+- **Reitora:** vê somente o **relatório**.
+- **Relatório:** de um dia ou de um período, gerado a qualquer momento e baixado em **PDF** com a logo da UNIFACID Wyden.
 - **Custo:** zero com os planos gratuitos (Supabase + Vercel).
 
 ---
@@ -94,7 +96,7 @@ O campus **UNIFACID Wyden · Horto** (Rua Lilizinha Castelo Branco de Carvalho, 
 | Comparação do rosto | Feita **no servidor**. A assinatura facial nunca volta para o celular |
 | Foto | **Não é salva**. Só fica guardada uma assinatura de 128 números |
 | Foto de outra pessoa na frente da câmera | Barrada pela prova de vida: é preciso virar o rosto para os dois lados (testado com foto, e a foto não passa) |
-| Fora do campus, GPS ruim ou rosto não confere | Não registra automaticamente: o professor envia uma justificativa e a coordenação aprova ou recusa |
+| Fora do campus, GPS ruim ou rosto não confere | Não registra. O app explica o motivo e pede para tentar de novo |
 | Permissões | Professor só vê os próprios registros. Só coordenação e reitoria veem tudo. Ninguém grava direto nas tabelas, só pelas funções do servidor |
 
 ---
@@ -103,11 +105,9 @@ O campus **UNIFACID Wyden · Horto** (Rua Lilizinha Castelo Branco de Carvalho, 
 
 1. **O problema (1 min):** mostre a folha de papel. Tem campos em branco, nomes ilegíveis, sala repetida e nada que prove o horário.
 2. **Professor (3 min):** no seu celular, faça o login, mostre o termo LGPD, faça o cadastro do rosto e registre a entrada. Mostre o relógio do servidor e o resultado com Localização ✓ e Rosto ✓.
-3. **Tempo real (1 min):** a reitora fica com o painel aberto no notebook dela. Quando você registra, o nome aparece na hora.
-4. **Tentativa de fraude (1 min):**
-   - Aponte a câmera para a foto de um colega na tela de outro celular: a prova de vida trava.
-   - Ou faça um registro "fora do campus": vai para justificativa e a coordenação aprova ali mesmo.
-5. **Relatório (1 min):** mostre o mês, baixe a planilha e use **Imprimir ou PDF**, que sai no formato de folha com campos de assinatura.
+3. **Tempo real (1 min):** o coordenador fica com o relatório de hoje aberto. Quando você registra, o horário aparece na hora.
+4. **Tentativa de fraude (1 min):** aponte a câmera para a foto de um colega na tela de outro celular: a prova de vida trava e a presença não é registrada.
+5. **Relatório (1 min):** entre como reitora, escolha o dia ou o período e toque em **Baixar PDF**.
 6. **Próximos passos (1 min):** veja a seção 7.
 
 **Plano B:** se a internet falhar, rode o modo demonstração no notebook (seção 1).
