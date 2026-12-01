@@ -67,9 +67,14 @@ returns boolean language sql stable security definer set search_path = public as
   select exists (select 1 from perfis where id = auth.uid() and papel in ('coordenador','reitora') and ativo);
 $$;
 
+create or replace function public.eh_coordenador()
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from perfis where id = auth.uid() and papel = 'coordenador' and ativo);
+$$;
+
 create or replace function public.distancia_m(lat1 double precision, lng1 double precision,
                                               lat2 double precision, lng2 double precision)
-returns double precision language sql immutable as $$
+returns double precision language sql immutable set search_path = public as $$
   select 2 * 6371000 * asin(sqrt(
     power(sin(radians(lat2 - lat1) / 2), 2) +
     cos(radians(lat1)) * cos(radians(lat2)) * power(sin(radians(lng2 - lng1) / 2), 2)
@@ -77,7 +82,7 @@ returns double precision language sql immutable as $$
 $$;
 
 create or replace function public.distancia_face(a double precision[], b double precision[])
-returns double precision language sql immutable as $$
+returns double precision language sql immutable set search_path = public as $$
   select sqrt(sum(power(x - y, 2))) from unnest(a, b) as t(x, y);
 $$;
 
@@ -132,7 +137,7 @@ grant usage, select on all sequences in schema public to service_role;
 -- ---------- Funções chamadas pelo app ----------
 
 create or replace function public.agora()
-returns timestamptz language sql stable as $$ select now(); $$;
+returns timestamptz language sql stable set search_path = public as $$ select now(); $$;
 
 -- Cadastro facial (só uma vez; para refazer, a coordenação reseta).
 create or replace function public.salvar_face(p_descritor double precision[])
@@ -172,6 +177,14 @@ begin
   if c.campus_lat is null then
     raise exception 'A localização do campus ainda não foi configurada pela coordenação.';
   end if;
+  -- Validação dos dados recebidos (nunca confiar no aparelho)
+  if p_lat is not null and (p_lat not between -90 and 90 or p_lng is null or p_lng not between -180 and 180) then
+    raise exception 'Localização inválida.';
+  end if;
+  if p_precisao is not null and p_precisao < 0 then raise exception 'Localização inválida.'; end if;
+  if length(coalesce(p_justificativa, '')) > 400 then
+    raise exception 'A justificativa pode ter no máximo 400 caracteres.';
+  end if;
 
   if p_lat is not null and p_lng is not null then
     v_dist  := distancia_m(c.campus_lat, c.campus_lng, p_lat, p_lng);
@@ -191,6 +204,11 @@ begin
     return json_build_object('ok', false, 'local_ok', v_local, 'face_ok', v_rosto,
       'distancia_m', round(v_dist::numeric), 'precisao_m', round(p_precisao::numeric),
       'raio_m', c.raio_m, 'precisao_max_m', c.precisao_max_m);
+  end if;
+
+  -- Contra repetição automática (robôs): no máximo um registro a cada 20 segundos
+  if exists (select 1 from registros where perfil_id = v.id and registrado_em > now() - interval '20 seconds') then
+    raise exception 'Aguarde alguns segundos antes de registrar de novo.';
   end if;
 
   select case when tipo = 'entrada' then 'saida' else 'entrada' end into v_tipo
@@ -219,7 +237,7 @@ end $$;
 create or replace function public.analisar_registro(p_id bigint, p_aprovar boolean)
 returns json language plpgsql security definer set search_path = public as $$
 begin
-  if not eh_admin() then raise exception 'Sem permissão.'; end if;
+  if not eh_coordenador() then raise exception 'Apenas a coordenação pode fazer isso.'; end if;
   update registros set status = case when p_aprovar then 'aprovado' else 'recusado' end,
                        analisado_por = auth.uid(), analisado_em = now()
    where id = p_id and status = 'pendente';
@@ -230,7 +248,7 @@ end $$;
 create or replace function public.resetar_face(p_perfil uuid)
 returns json language plpgsql security definer set search_path = public as $$
 begin
-  if not eh_admin() then raise exception 'Sem permissão.'; end if;
+  if not eh_coordenador() then raise exception 'Apenas a coordenação pode fazer isso.'; end if;
   update perfis set face_descritor = null, face_cadastrada_em = null where id = p_perfil;
   return json_build_object('ok', true);
 end $$;
@@ -239,7 +257,7 @@ create or replace function public.salvar_config(p_nome text, p_lat double precis
                                                 p_raio int, p_precisao_max int)
 returns json language plpgsql security definer set search_path = public as $$
 begin
-  if not eh_admin() then raise exception 'Sem permissão.'; end if;
+  if not eh_coordenador() then raise exception 'Apenas a coordenação pode fazer isso.'; end if;
   if p_raio < 30 or p_raio > 2000 then raise exception 'Raio deve ficar entre 30 e 2000 m.'; end if;
   update config set campus_nome = coalesce(nullif(trim(p_nome), ''), campus_nome),
                     campus_lat = p_lat, campus_lng = p_lng, raio_m = p_raio,
@@ -253,9 +271,17 @@ revoke execute on function public.registrar_presenca(double precision, double pr
 revoke execute on function public.analisar_registro(bigint, boolean) from anon, public;
 revoke execute on function public.resetar_face(uuid) from anon, public;
 revoke execute on function public.salvar_config(text, double precision, double precision, int, int) from anon, public;
+-- Funções internas: ninguém de fora chama diretamente
+revoke execute on function public.criar_perfil() from public, anon, authenticated;
+revoke execute on function public.distancia_m(double precision, double precision, double precision, double precision) from public, anon, authenticated;
+revoke execute on function public.distancia_face(double precision[], double precision[]) from public, anon, authenticated;
+revoke execute on function public.eh_admin() from public, anon;
+revoke execute on function public.eh_coordenador() from public, anon;
+grant execute on function public.eh_admin(), public.eh_coordenador() to authenticated;
+revoke execute on function public.agora() from anon;
 revoke execute on function public.marcar_senha_trocada() from anon, public;
 grant execute on function public.marcar_senha_trocada() to authenticated;
-grant execute on function public.agora(), public.eh_admin(),
+grant execute on function public.agora(),
   public.salvar_face(double precision[]),
   public.registrar_presenca(double precision, double precision, double precision, double precision[], text),
   public.analisar_registro(bigint, boolean), public.resetar_face(uuid),
