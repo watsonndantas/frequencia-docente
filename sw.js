@@ -1,9 +1,9 @@
 // Service worker: permite instalar o app na tela inicial e abre rápido.
 // Arquivos do app: rede primeiro (sempre a versão nova), cache se estiver offline.
 // Modelos de reconhecimento facial: cache primeiro (são grandes e não mudam).
-const VERSAO = "fd-v1";
+const VERSAO = "fd-v2";
 const APP = ["./", "index.html", "css/styles.css", "js/config.js", "js/api.js", "js/face.js", "js/app.js",
-  "manifest.webmanifest", "icons/icon.svg", "icons/icon-192.png"];
+  "manifest.webmanifest", "icons/icon.svg", "icons/logo.png", "icons/icon-192.png"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(VERSAO).then((c) => c.addAll(APP)).then(() => self.skipWaiting()));

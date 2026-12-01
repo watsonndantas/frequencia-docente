@@ -1,25 +1,25 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="pt-BR" data-bs-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Frequência Docente</title>
-  <meta name="description" content="Registro de presença dos professores com reconhecimento facial e localização.">
-  <meta name="theme-color" content="#1748C2">
+  <meta name="description" content="Registro de presença dos professores pelo celular.">
+  <meta name="theme-color" content="#7F2066">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Frequência">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <!-- Bootstrap 5 (visual) + ícones -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.13.1/font/bootstrap-icons.min.css">
   <link rel="stylesheet" href="css/styles.css">
 </head>
 <body>
-  <div id="app"><div class="carregando"><div class="giro"></div></div></div>
-  <div id="toasts" aria-live="polite"></div>
-  <div id="modal" hidden></div>
+  <div id="app"><div class="d-flex justify-content-center align-items-center vh-100"><div class="spinner-border text-primary"></div></div></div>
+  <div id="toasts" class="toast-container position-fixed bottom-0 start-50 translate-middle-x p-3"></div>
+  <div id="modal"></div>
 
   <script src="js/config.js"></script>
   <script src="js/api.js"></script>
