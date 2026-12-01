@@ -4,12 +4,14 @@
 //  - DemoApi: modo demonstração (só este navegador)
 // =====================================================================
 (function () {
-  const COLS = "id, matricula, nome, papel, face_cadastrada_em, consentimento_em, ativo, criado_em";
+  const COLS = "id, matricula, nome, papel, face_cadastrada_em, consentimento_em, senha_trocada_em, ativo, criado_em";
 
   function erro(e) {
     const m = (e && e.message) || String(e || "Erro desconhecido");
     if (/Invalid login credentials/i.test(m)) return new Error("Matrícula ou senha incorretos.");
     if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return new Error("Sem conexão com o servidor. Verifique a internet.");
+    if (/should be different from the old password/i.test(m)) return new Error("A nova senha precisa ser diferente da atual.");
+    if (/Password should be at least|weak/i.test(m)) return new Error("Senha fraca. Use pelo menos 6 caracteres.");
     return new Error(m);
   }
 
@@ -85,6 +87,12 @@
     }
     async analisar(id, aprovar) { return this.rpc("analisar_registro", { p_id: id, p_aprovar: aprovar }); }
     async resetarFace(id) { return this.rpc("resetar_face", { p_perfil: id }); }
+    async trocarSenha(nova) {
+      const { error } = await this.sb.auth.updateUser({ password: nova });
+      if (error) throw erro(error);
+      await this.rpc("marcar_senha_trocada", {});
+      return { ok: true };
+    }
     assinar(cb) {
       const ch = this.sb.channel("registros-painel")
         .on("postgres_changes", { event: "*", schema: "public", table: "registros" }, (p) => cb(p.new || p.old))
@@ -94,12 +102,12 @@
   }
 
   // ---------------------------------------------------------- Demonstração
-  const CHAVE = "fd_demo_v3";
+  const CHAVE = "fd_demo_v4";
   const SESSAO = "fd_demo_sessao";
 
   function semente() {
     const p = (id, matricula, nome, papel) => ({ id, matricula, nome, papel, senha: "123456",
-      face_descritor: null, face_cadastrada_em: null, consentimento_em: null, ativo: true,
+      face_descritor: null, face_cadastrada_em: null, consentimento_em: null, senha_trocada_em: null, ativo: true,
       criado_em: new Date().toISOString() });
     return {
       seq: 1,
@@ -231,6 +239,12 @@
       if (!r) throw new Error("Registro não está pendente.");
       r.status = aprovar ? "aprovado" : "recusado"; r.analisado_por = a.id; r.analisado_em = new Date().toISOString();
       this.gravar(d); this.avisar(r); return { ok: true };
+    }
+    async trocarSenha(nova) {
+      const d = this.ler(); const p = this.eu(d);
+      if (nova === p.senha) throw new Error("A nova senha precisa ser diferente da atual.");
+      p.senha = nova; p.senha_trocada_em = new Date().toISOString();
+      this.gravar(d); return { ok: true };
     }
     async resetarFace(id) {
       this.admin(); const d = this.ler();

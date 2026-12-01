@@ -108,6 +108,7 @@
         <span class="navbar-brand d-flex align-items-center gap-2 me-auto"><img src="${LOGO}" alt="UNIFACID Wyden" class="app-logo">
           <span class="fw-semibold d-none d-md-inline border-start ps-2" style="color:var(--marca)">${esc(cfg.NOME_APP)}</span></span>
         <button class="btn btn-sm btn-outline-secondary" id="ajuda" title="Como funciona"><i class="bi bi-question-lg"></i></button>
+        <button class="btn btn-sm btn-outline-secondary" id="trocar-senha" title="Trocar senha"><i class="bi bi-key"></i></button>
         <button class="btn btn-sm btn-outline-secondary" id="sair" title="Sair"><i class="bi bi-box-arrow-right"></i></button>
       </div></nav>
       ${itens.length ? `<div class="bg-white border-bottom"><div class="container-lg"><ul class="nav nav-underline nav-fill">${itens.map(([k, ic, t]) =>
@@ -120,6 +121,7 @@
       await S.api.sair(); S.perfil = null; rota();
     };
     $("#ajuda").onclick = comoFunciona;
+    $("#trocar-senha").onclick = () => telaTrocarSenha(true);
     $$("[data-vista]").forEach((b) => (b.onclick = () => { S.vista = b.dataset.vista; rota(); }));
   }
 
@@ -154,6 +156,7 @@
     try { S.conf = await S.api.config(); } catch { S.conf = null; }
     if (!S.rel.dia) { S.rel.dia = hoje(); S.rel.ini = hoje().slice(0, 8) + "01"; S.rel.fim = hoje(); }
 
+    if (!S.perfil.senha_trocada_em) return telaTrocarSenha(false);
     if (ehReitora()) { S.vista = "relatorio"; return telaRelatorio(); }
     if (!ehCoord()) S.vista = "presenca";
     if (S.vista === "relatorio") return telaRelatorio();
@@ -199,6 +202,57 @@
       }
     };
     $("#mat").focus();
+  }
+
+  // ------------------------------------------------------------ troca de senha (obrigatória no primeiro acesso)
+  function telaTrocarSenha(voluntaria) {
+    pararTudo();
+    const campo = (id, rotulo, ac) => `<div class="mb-3"><label for="${id}" class="form-label fw-semibold">${rotulo}</label>
+      <div class="input-group input-group-lg"><input id="${id}" type="password" class="form-control" autocomplete="${ac}" minlength="6" required>
+      <button type="button" class="btn btn-outline-secondary" data-ver="${id}" aria-label="Mostrar senha"><i class="bi bi-eye"></i></button></div></div>`;
+    app.innerHTML = `${voluntaria ? topo() : faixaDemo()}<main class="container estreito py-4">
+      ${voluntaria ? "" : `<div class="text-center mb-3"><img src="${LOGO}" alt="UNIFACID Wyden" class="login-logo"></div>`}
+      <div class="card border-0 shadow-sm"><div class="card-body p-4">
+        <div class="d-flex align-items-center gap-3 mb-3"><span class="icone-grande bg-primary-subtle text-primary m-0" style="width:56px;height:56px;font-size:1.6rem"><i class="bi bi-key"></i></span>
+          <div><h1 class="h4 fw-bold mb-0">${voluntaria ? "Trocar senha" : "Crie a sua senha"}</h1>
+          <div class="text-body-secondary">${voluntaria ? esc(S.perfil.nome) : `Olá, ${esc(S.perfil.nome)}! Este é o seu primeiro acesso.`}</div></div></div>
+        ${voluntaria ? "" : `<p>Por segurança, troque a senha provisória por uma que só você saiba.</p>`}
+        <form id="fs" novalidate>
+          <div id="err"></div>
+          ${campo("nova", "Nova senha", "new-password")}
+          ${campo("repete", "Repita a nova senha", "new-password")}
+          <ul class="small text-body-secondary mb-4 ps-3">
+            <li>Pelo menos 6 caracteres</li><li>Diferente de 123456 e da sua matrícula</li></ul>
+          <button class="btn btn-primary btn-lg w-100" id="salvar-senha" type="submit"><i class="bi bi-check-lg me-1"></i> Salvar nova senha</button>
+          ${voluntaria ? `<button type="button" class="btn btn-link text-body-secondary w-100 mt-2" id="cancelar-senha">Cancelar</button>`
+            : `<button type="button" class="btn btn-link text-body-secondary w-100 mt-2" id="sair-senha">Sair</button>`}
+        </form></div></div></main>`;
+    if (voluntaria) ligarTopo();
+    $$("[data-ver]").forEach((b) => (b.onclick = () => {
+      const i = $("#" + b.dataset.ver); const mostra = i.type === "password";
+      i.type = mostra ? "text" : "password"; b.innerHTML = `<i class="bi bi-eye${mostra ? "-slash" : ""}"></i>`;
+    }));
+    const c = $("#cancelar-senha"); if (c) c.onclick = () => rota();
+    const s = $("#sair-senha"); if (s) s.onclick = async () => { await S.api.sair(); S.perfil = null; rota(); };
+    $("#fs").onsubmit = async (e) => {
+      e.preventDefault();
+      const nova = $("#nova").value, rep = $("#repete").value;
+      const erro = (t) => { $("#err").innerHTML = `<div class="alert alert-danger py-2">${esc(t)}</div>`; };
+      if (nova.length < 6) return erro("A senha precisa ter pelo menos 6 caracteres.");
+      if (nova === "123456" || nova === S.perfil.matricula) return erro("Escolha uma senha diferente de 123456 e da sua matrícula.");
+      if (nova !== rep) return erro("As duas senhas não são iguais.");
+      const b = $("#salvar-senha"); b.disabled = true; b.innerHTML = `<span class="spinner-border spinner-border-sm me-1"></span> Salvando…`;
+      try {
+        await S.api.trocarSenha(nova);
+        S.perfil = await S.api.meuPerfil();
+        toast("Senha alterada!", "success");
+        rota();
+      } catch (er) {
+        erro(er.message);
+        b.disabled = false; b.innerHTML = `<i class="bi bi-check-lg me-1"></i> Salvar nova senha`;
+      }
+    };
+    $("#nova").focus();
   }
 
   // ------------------------------------------------------------ primeiro acesso: termo + rosto
